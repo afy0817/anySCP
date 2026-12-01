@@ -44,6 +44,13 @@ import {
 } from "../../stores/settings-store";
 import { isEditableInEditor } from "../../lib/file-types";
 import { FilePropertiesDialog } from "./FilePropertiesDialog";
+import { ColumnResizeHandle } from "./ColumnResizeHandle";
+import {
+  EXPLORER_COLUMN_BOUNDS,
+  useExplorerColumnsStore,
+  type ExplorerColumnKey,
+  type ExplorerColumnWidths,
+} from "../../stores/explorer-columns-store";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -239,9 +246,13 @@ function RenameRow({
 // ─── New folder inline row ────────────────────────────────────────────────────
 
 function NewFolderRow({
+  widths,
+  hasLastColumn,
   onCommit,
   onCancel,
 }: {
+  widths: ExplorerColumnWidths;
+  hasLastColumn: boolean;
   onCommit: (name: string) => void;
   onCancel: () => void;
 }) {
@@ -281,24 +292,31 @@ function NewFolderRow({
           if (e.key === "Escape") onCancel();
         }}
         placeholder={t("table.folderNamePlaceholder")}
+        style={{ width: widths.name }}
         className={[
-          "flex-1 px-1.5 py-0.5 rounded text-[length:var(--text-sm)] text-text-primary",
+          "shrink-0 px-1.5 py-0.5 rounded text-[length:var(--text-sm)] text-text-primary",
           "bg-bg-base border border-border-focus outline-none ring-2 ring-ring",
           "transition-[border-color,box-shadow] duration-[var(--duration-fast)]",
         ].join(" ")}
         aria-label={t("table.newFolderNameLabel")}
       />
-      <span className="w-20" />
-      <span className="w-44" />
-      <span className="w-24" />
+      <span className="shrink-0" style={{ width: widths.size }} />
+      <span className="shrink-0" style={{ width: widths.modified }} />
+      {hasLastColumn && (
+        <span className="shrink-0" style={{ width: widths.last }} />
+      )}
     </div>
   );
 }
 
 function NewFileRow({
+  widths,
+  hasLastColumn,
   onCommit,
   onCancel,
 }: {
+  widths: ExplorerColumnWidths;
+  hasLastColumn: boolean;
   onCommit: (name: string) => void;
   onCancel: () => void;
 }) {
@@ -338,16 +356,19 @@ function NewFileRow({
           if (e.key === "Escape") onCancel();
         }}
         placeholder="file.txt"
+        style={{ width: widths.name }}
         className={[
-          "flex-1 px-1.5 py-0.5 rounded text-[length:var(--text-sm)] text-text-primary",
+          "shrink-0 px-1.5 py-0.5 rounded text-[length:var(--text-sm)] text-text-primary",
           "bg-bg-base border border-border-focus outline-none ring-2 ring-ring",
           "transition-[border-color,box-shadow] duration-[var(--duration-fast)]",
         ].join(" ")}
         aria-label={t("table.newFileNameLabel")}
       />
-      <span className="w-20" />
-      <span className="w-44" />
-      <span className="w-24" />
+      <span className="shrink-0" style={{ width: widths.size }} />
+      <span className="shrink-0" style={{ width: widths.modified }} />
+      {hasLastColumn && (
+        <span className="shrink-0" style={{ width: widths.last }} />
+      )}
     </div>
   );
 }
@@ -388,6 +409,27 @@ export function ExplorerFileTable({
   const { t } = useTranslation(["explorer", "common"]);
   const caps = provider.capabilities;
   const hasLastColumn = caps.hasPermissions || caps.hasStorageClass;
+  const columnScope = provider.type;
+  const columnWidths = useExplorerColumnsStore(
+    (s) => s.widthsByScope[columnScope],
+  );
+  const setColumnWidth = useExplorerColumnsStore((s) => s.setColumnWidth);
+  const resetColumnWidth = useExplorerColumnsStore((s) => s.resetColumnWidth);
+  const handleResizeColumn = useCallback(
+    (column: ExplorerColumnKey, width: number) => {
+      setColumnWidth(columnScope, column, width);
+    },
+    [columnScope, setColumnWidth],
+  );
+  const handleResetColumn = useCallback(
+    (column: ExplorerColumnKey) => {
+      resetColumnWidth(columnScope, column);
+    },
+    [columnScope, resetColumnWidth],
+  );
+  const lastColumnLabel = caps.hasPermissions
+    ? t("table.columns.permissions")
+    : t("table.columns.class");
   const editors = useSettingsStore((s) => s.editors);
   const defaultEditorId = useSettingsStore((s) => s.defaultEditorId);
   const doubleClickAction = useSettingsStore(
@@ -1139,95 +1181,176 @@ export function ExplorerFileTable({
 
   return (
     <>
-      {/* Column header — a fixed row above the list, a sibling of the scroller
-          rather than a child, so the scroller stays a direct flex child of the
-          pane column and scrolls. The right padding reserves the scrollbar
-          gutter so the columns line up with the rows beneath. */}
-      <div className="shrink-0 bg-bg-surface border-b border-border flex items-center gap-2 py-2 pl-3 pr-[calc(0.75rem+var(--scrollbar-size))]">
-        <span className="w-5 shrink-0" />
-
-        <button
-          data-testid={`${testIdPrefix}-sort-name`}
-          className={`flex-1 text-left ${thClass("name")}`}
-          onClick={() => handleSortClick("name")}
-          aria-sort={
-            sortBy === "name" ? (sortAsc ? "ascending" : "descending") : "none"
-          }
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col @container">
+        <div
+          ref={tableRef}
+          className={`flex-1 min-h-0 overflow-auto scroll-pt-9${dragGhost ? " select-none" : ""}`}
         >
-          {t("table.columns.name")} <SortArrow col="name" gap="ml-0.5" />
-        </button>
+          <div className="min-w-full w-max flex flex-col min-h-full">
+            {/* Column header — sticky inside the shared scroller so horizontal
+                scroll keeps headers and rows aligned without JS syncing. */}
+            <div
+              data-column-header="true"
+              className="sticky top-0 z-10 shrink-0 bg-bg-surface border-b border-border flex items-stretch gap-2 px-3"
+            >
+              <span className="w-5 shrink-0" />
 
-        <button
-          data-testid={`${testIdPrefix}-sort-size`}
-          className={`w-20 text-right ${thClass("size")}`}
-          onClick={() => handleSortClick("size")}
-          aria-sort={
-            sortBy === "size" ? (sortAsc ? "ascending" : "descending") : "none"
-          }
-        >
-          <SortArrow col="size" gap="mr-0.5" /> {t("table.columns.size")}
-        </button>
+              <div
+                className="relative flex items-center py-2 shrink-0"
+                style={{ width: columnWidths.name }}
+              >
+                <button
+                  data-testid={`${testIdPrefix}-sort-name`}
+                  className={`w-full min-w-0 truncate text-left ${thClass("name")}`}
+                  onClick={() => handleSortClick("name")}
+                  aria-sort={
+                    sortBy === "name"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  {t("table.columns.name")} <SortArrow col="name" gap="ml-0.5" />
+                </button>
+                <ColumnResizeHandle
+                  column="name"
+                  width={columnWidths.name}
+                  min={EXPLORER_COLUMN_BOUNDS.name.min}
+                  max={EXPLORER_COLUMN_BOUNDS.name.max}
+                  label={t("table.resizeColumn", {
+                    column: t("table.columns.name"),
+                  })}
+                  testId={`${testIdPrefix}-resize-name`}
+                  onResize={handleResizeColumn}
+                  onReset={handleResetColumn}
+                />
+              </div>
 
-        <button
-          data-testid={`${testIdPrefix}-sort-modified`}
-          className={`w-44 text-center ${thClass("modified")}`}
-          onClick={() => handleSortClick("modified")}
-          aria-sort={
-            sortBy === "modified"
-              ? sortAsc
-                ? "ascending"
-                : "descending"
-              : "none"
-          }
-        >
-          <SortArrow col="modified" gap="mr-0.5" /> {t("table.columns.modified")}{" "}
-          <SortArrow col={null} gap="ml-0.5" />
-        </button>
+              <div
+                className="relative flex items-center py-2 shrink-0"
+                style={{ width: columnWidths.size }}
+              >
+                <button
+                  data-testid={`${testIdPrefix}-sort-size`}
+                  className={`w-full min-w-0 truncate text-right ${thClass("size")}`}
+                  onClick={() => handleSortClick("size")}
+                  aria-sort={
+                    sortBy === "size"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <SortArrow col="size" gap="mr-0.5" /> {t("table.columns.size")}
+                </button>
+                <ColumnResizeHandle
+                  column="size"
+                  width={columnWidths.size}
+                  min={EXPLORER_COLUMN_BOUNDS.size.min}
+                  max={EXPLORER_COLUMN_BOUNDS.size.max}
+                  label={t("table.resizeColumn", {
+                    column: t("table.columns.size"),
+                  })}
+                  testId={`${testIdPrefix}-resize-size`}
+                  onResize={handleResizeColumn}
+                  onReset={handleResetColumn}
+                />
+              </div>
 
-        {/* Last column: Permissions for SFTP, Class for S3 */}
-        {hasLastColumn && (
-          <span className="w-24 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-text-muted select-none">
-            {caps.hasPermissions
-              ? t("table.columns.permissions")
-              : t("table.columns.class")}
-          </span>
-        )}
-      </div>
+              <div
+                className="relative flex items-center py-2 shrink-0"
+                style={{ width: columnWidths.modified }}
+              >
+                <button
+                  data-testid={`${testIdPrefix}-sort-modified`}
+                  className={`w-full min-w-0 truncate text-center ${thClass("modified")}`}
+                  onClick={() => handleSortClick("modified")}
+                  aria-sort={
+                    sortBy === "modified"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <SortArrow col="modified" gap="mr-0.5" />{" "}
+                  {t("table.columns.modified")}{" "}
+                  <SortArrow col={null} gap="ml-0.5" />
+                </button>
+                <ColumnResizeHandle
+                  column="modified"
+                  width={columnWidths.modified}
+                  min={EXPLORER_COLUMN_BOUNDS.modified.min}
+                  max={EXPLORER_COLUMN_BOUNDS.modified.max}
+                  label={t("table.resizeColumn", {
+                    column: t("table.columns.modified"),
+                  })}
+                  testId={`${testIdPrefix}-resize-modified`}
+                  onResize={handleResizeColumn}
+                  onReset={handleResetColumn}
+                />
+              </div>
 
-      <div
-        ref={tableRef}
-        // -scroll, not -auto: the header above reserves the scrollbar gutter,
-        // so short listings would otherwise sit 6px left of their headers.
-        className={`flex-1 overflow-y-scroll${dragGhost ? " select-none" : ""}`}
-        onClick={(e) => {
-          const target = e.target as Element;
-          if (!target.closest("[data-entry-row]")) setSelectedIds(new Set());
-        }}
-        onContextMenu={(e) => {
-          const target = e.target as Element;
-          if (!target.closest("[data-entry-row]")) {
-            setSelectedIds(new Set());
-            handleContextMenu(e, null);
-          }
-        }}
-      >
-        {/* New file/folder rows */}
-        {creatingFile && (
-          <NewFileRow
-            onCommit={(name) => onCreateFile?.(name)}
-            onCancel={() => onCancelCreateFile?.()}
-          />
-        )}
-        {creatingFolder && (
-          <NewFolderRow
-            onCommit={(name) => onCreateFolder?.(name)}
-            onCancel={() => onCancelCreateFolder?.()}
-          />
-        )}
+              {/* Last column: Permissions for SFTP, Class for S3 */}
+              {hasLastColumn && (
+                <div
+                  className="relative flex items-center py-2 shrink-0"
+                  style={{ width: columnWidths.last }}
+                >
+                  <span className="w-full min-w-0 truncate text-[length:var(--text-xs)] font-semibold uppercase tracking-wide text-text-muted select-none">
+                    {lastColumnLabel}
+                  </span>
+                  <ColumnResizeHandle
+                    column="last"
+                    width={columnWidths.last}
+                    min={EXPLORER_COLUMN_BOUNDS.last.min}
+                    max={EXPLORER_COLUMN_BOUNDS.last.max}
+                    label={t("table.resizeColumn", { column: lastColumnLabel })}
+                    testId={`${testIdPrefix}-resize-last`}
+                    onResize={handleResizeColumn}
+                    onReset={handleResetColumn}
+                  />
+                </div>
+              )}
+            </div>
 
-        {/* Rows */}
-        {sortedEntries.length === 0 && !creatingFolder && !creatingFile ? (
-          <div className="flex flex-col items-center justify-center flex-1 min-h-[200px] gap-3 py-12">
+            <div
+              className="flex-1 flex flex-col"
+              onClick={(e) => {
+                const target = e.target as Element;
+                if (!target.closest("[data-entry-row]")) setSelectedIds(new Set());
+              }}
+              onContextMenu={(e) => {
+                const target = e.target as Element;
+                if (!target.closest("[data-entry-row]")) {
+                  setSelectedIds(new Set());
+                  handleContextMenu(e, null);
+                }
+              }}
+            >
+              {/* New file/folder rows */}
+              {creatingFile && (
+                <NewFileRow
+                  widths={columnWidths}
+                  hasLastColumn={hasLastColumn}
+                  onCommit={(name) => onCreateFile?.(name)}
+                  onCancel={() => onCancelCreateFile?.()}
+                />
+              )}
+              {creatingFolder && (
+                <NewFolderRow
+                  widths={columnWidths}
+                  hasLastColumn={hasLastColumn}
+                  onCommit={(name) => onCreateFolder?.(name)}
+                  onCancel={() => onCancelCreateFolder?.()}
+                />
+              )}
+
+              {/* Rows */}
+              {sortedEntries.length === 0 && !creatingFolder && !creatingFile ? (
+                <div className="sticky left-0 w-[100cqi] flex flex-col items-center justify-center flex-1 min-h-[200px] gap-3 py-12">
             <Folder
               size={30}
               strokeWidth={1.2}
@@ -1418,7 +1541,11 @@ export function ExplorerFileTable({
                   </span>
 
                   {/* Name — possibly in rename mode */}
-                  <span className="flex-1 min-w-0 text-[length:var(--text-sm)] text-text-primary truncate">
+                  <span
+                    className="shrink-0 min-w-0 text-[length:var(--text-sm)] text-text-primary truncate"
+                    style={{ width: columnWidths.name }}
+                    title={renamingId === entry.id ? undefined : entry.name}
+                  >
                     {caps.canRename && renamingId === entry.id && onRename ? (
                       <RenameRow
                         entry={entry}
@@ -1431,7 +1558,15 @@ export function ExplorerFileTable({
                   </span>
 
                   {/* Size */}
-                  <span className="w-20 text-right text-[length:var(--text-xs)] text-text-muted shrink-0 font-mono tabular-nums whitespace-nowrap">
+                  <span
+                    className="shrink-0 text-right text-[length:var(--text-xs)] text-text-muted font-mono tabular-nums truncate"
+                    style={{ width: columnWidths.size }}
+                    title={
+                      entry.entryType === "Directory"
+                        ? undefined
+                        : formatBytes(entry.size)
+                    }
+                  >
                     {entry.entryType === "Directory"
                       ? "—"
                       : formatBytes(entry.size)}
@@ -1442,7 +1577,8 @@ export function ExplorerFileTable({
                       12px because mono reads visually larger than the 14px sans.
                       Truncate + title as a safety net for wide locales (#109). */}
                   <span
-                    className="w-44 text-center text-[length:var(--text-xs)] text-text-muted shrink-0 font-mono tracking-tight truncate"
+                    className="shrink-0 text-center text-[length:var(--text-xs)] text-text-muted font-mono tracking-tight truncate"
+                    style={{ width: columnWidths.modified }}
                     title={formatModified(entry.modified)}
                   >
                     {formatModified(entry.modified)}
@@ -1456,7 +1592,13 @@ export function ExplorerFileTable({
                           ? (entry.permissionsDisplay ?? "")
                           : undefined
                       }
-                      className="w-24 font-mono text-[length:var(--text-xs)] text-text-muted shrink-0 tracking-tight whitespace-nowrap"
+                      className="shrink-0 font-mono text-[length:var(--text-xs)] text-text-muted tracking-tight truncate"
+                      style={{ width: columnWidths.last }}
+                      title={
+                        caps.hasPermissions
+                          ? (entry.permissionsDisplay ?? undefined)
+                          : (entry.storageClass ?? undefined)
+                      }
                     >
                       {caps.hasPermissions
                         ? (entry.permissionsDisplay ?? "")
@@ -1468,6 +1610,9 @@ export function ExplorerFileTable({
             })}
           </div>
         )}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Context menu */}

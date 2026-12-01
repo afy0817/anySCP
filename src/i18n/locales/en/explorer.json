@@ -33,6 +33,7 @@
       "permissions": "Permissions",
       "class": "Class"
     },
+    "resizeColumn": "Resize {{column}} column",
     "empty": {
       "title": "This folder is empty",
       "newFile": "New File",

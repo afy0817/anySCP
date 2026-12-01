@@ -33,6 +33,7 @@
       "permissions": "권한",
       "class": "저장 클래스"
     },
+    "resizeColumn": "{{column}} 열 너비 조절",
     "empty": {
       "title": "이 폴더는 비어 있어요",
       "newFile": "새 파일",
